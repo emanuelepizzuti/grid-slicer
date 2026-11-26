@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Slice any image or SVG into a proportional grid with per-cell shift, zoom and blur, then export SVG, animated SVG or PNG.">
+<style>
+/* Base reset (the Claude artifact host supplies this when the page runs there). */
+:root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+body { margin: 0; font: 14px system-ui, -apple-system, sans-serif; }
+img { max-width: 100%; }
+[hidden] { display: none !important; }
+</style>
+<title>Grid Slicer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Familjen+Grotesk:wght@400..700&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@300..700&family=Instrument+Serif&family=Syne:wght@400..800&display=swap">
+<style>
+/* Layout: one-screen studio — fixed control rail on the left, live SVG stage on the right; stacks on phones. */
+:root {
+  --bg: #e9ebf0; --panel: #f6f7fa; --line: #d5d8e0; --fg: #15161b; --muted: #5d6272;
+  --accent: #3446d1; --accent-ink: #ffffff; --stage: #dcdfe6;
+  --f-ui: 'Inter', system-ui, -apple-system, sans-serif;
+  --f-head: 'Familjen Grotesk', 'Inter', system-ui, sans-serif;
+  --f-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #111216; --panel: #181a20; --line: #2a2d36; --fg: #e8e9ee; --muted: #8d92a1;
+  --accent: #7584ff; --accent-ink: #0d0f1a; --stage: #0b0c0f; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #111216; --panel: #181a20; --line: #2a2d36; --fg: #e8e9ee; --muted: #8d92a1;
+  --accent: #7584ff; --accent-ink: #0d0f1a; --stage: #0b0c0f; color-scheme: dark }
+
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--fg); font-family: var(--f-ui); font-size: 13px; }
+* { box-sizing: border-box; }
+.app { height: 100%; display: grid; grid-template-columns: 330px 1fr; grid-template-rows: auto 1fr; }
+header { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding-block: 10px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  border-bottom: 1px solid var(--line); background: var(--panel); }
+h1 { font-family: var(--f-head); font-size: 17px; font-weight: 650; margin: 0; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+h1 svg { display: block; }
+.presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.presets span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin-right: 2px; }
+.spacer { flex: 1; }
+.pngexp { display: inline-flex; }
+.pngexp select { width: auto; border-radius: 6px 0 0 6px; border-right: 0; padding: 6px 4px 6px 8px; background: transparent; }
+.pngexp button { border-radius: 0 6px 6px 0; }
+button, .btn { font: inherit; font-weight: 500; color: var(--fg); background: transparent; border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+button:hover, .btn:hover { border-color: var(--muted); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .btn:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.on { border-color: var(--accent); color: var(--accent); }
+aside { overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); min-height: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: 16px; padding-block: 4px 40px; }
+details { border-bottom: 1px solid var(--line); padding-block: 4px 10px; }
+summary { font-family: var(--f-head); font-weight: 600; font-size: 13px; cursor: pointer; padding-block: 10px 6px; list-style: none; display: flex; justify-content: space-between; }
+summary::after { content: '+'; color: var(--muted); font-family: var(--f-mono); }
+details[open] summary::after { content: '–'; }
+.row { display: grid; grid-template-columns: 96px 1fr 46px; align-items: center; gap: 8px; min-height: 28px; }
+.row label { color: var(--muted); font-size: 12px; }
+.row output { font-family: var(--f-mono); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.row.wide { grid-template-columns: 96px 1fr; }
+input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
+select, textarea, input[type=number] { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; width: 100%; }
+textarea { resize: vertical; min-height: 54px; font-family: var(--f-mono); font-size: 12px; }
+input[type=color] { width: 100%; height: 26px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); padding: 2px; }
+.check { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--muted); font-size: 12px; }
+.check input { accent-color: var(--accent); }
+.hint { color: var(--muted); font-size: 11.5px; line-height: 1.45; margin: 4px 0 8px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-block: 4px 8px; }
+.chips button { padding: 4px 9px; font-size: 12px; }
+.drop { border: 1px dashed var(--line); border-radius: 8px; padding: 12px; text-align: center; color: var(--muted); font-size: 12px; margin-block: 6px; cursor: pointer; display: block; }
+.drop:hover { border-color: var(--accent); color: var(--fg); }
+.drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.srcname { font-family: var(--f-mono); font-size: 11px; color: var(--fg); word-break: break-all; }
+main { position: relative; min-width: 0; min-height: 0; background: var(--stage); display: grid; place-items: center; padding: 28px; overflow: hidden; }
+#stage { width: 100%; height: 100%; display: grid; place-items: center; min-height: 0; }
+#stage svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 10px 30px rgba(0,0,0,.22)); }
+.stagebar { position: absolute; left: 12px; bottom: 10px; right: 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; font-family: var(--f-mono); font-size: 11px; color: var(--muted); pointer-events: none; }
+.stagebar > * { pointer-events: auto; }
+main.dragging::after { content: 'Drop image or SVG'; position: absolute; inset: 12px; border: 2px dashed var(--accent); border-radius: 12px; display: grid; place-items: center; font-family: var(--f-head); font-size: 18px; color: var(--accent); background: color-mix(in srgb, var(--stage) 80%, transparent); }
+#toast { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); background: var(--fg); color: var(--bg); padding: 8px 12px; border-radius: 6px; font-size: 12px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+#toast.show { opacity: 1; }
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: auto auto auto; height: auto; min-height: 100%; }
+  main { padding: 14px 14px 34px; order: 1; height: 52vh; position: sticky; top: env(safe-area-inset-top, 0px); z-index: 2; }
+  aside { order: 2; }
+  aside { border-right: 0; padding-right: max(16px, env(safe-area-inset-right, 0px)); overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+</style>
+
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="0" y="2" width="4" height="16" rx="1" fill="currentColor" opacity=".35"/><rect x="5" y="1" width="10" height="18" rx="1" fill="currentColor"/><rect x="16" y="2" width="4" height="16" rx="1" fill="currentColor" opacity=".35"/></svg>Grid Slicer</h1>
+    <div class="presets" id="presets"><span>Presets</span></div>
+    <div class="spacer"></div>
+    <button id="playBtn" type="button" hidden>Pause</button>
+    <button id="settingsBtn" type="button" title="Copies the current settings as text, so they can be saved as a preset">Copy settings</button>
+    <button id="copyBtn" type="button">Copy SVG</button>
+    <span class="pngexp"><select id="pngScale" aria-label="PNG size"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select><button id="pngBtn" type="button">Export PNG</button></span>
+    <button id="exportBtn" type="button" class="primary">Export SVG</button>
+  </header>
+  <aside id="panel"></aside>
+  <main id="main">
+    <div id="stage"></div>
+    <div class="stagebar"><span id="dims"></span><span id="cellinfo"></span></div>
+  </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+'use strict';
+// ---------- sample sources (vector, so they stay crisp in SVG export) ----------
+const svgURI = s => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s);
+const SV = body => `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080" fill="none">${body}</svg>`;
+const SAMPLES = {
+  s01: { name: 'sample: 01', w: 1080, h: 1080, href: svgURI(SV(
+    `<circle cx="540" cy="540" r="540" fill="url(#p)"/><defs><radialGradient id="p" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(540 540) rotate(-180) scale(540)"><stop offset="0.39061" stop-color="#FF505F"/><stop offset="0.768372" stop-color="#00B79C"/><stop offset="1" stop-color="#00D8DB"/></radialGradient></defs>`)) },
+  s02: { name: 'sample: 02', w: 1080, h: 1080, href: svgURI(SV(
+    `<circle cx="451" cy="540" r="451" fill="#00D8DB"/><circle cx="901.5" cy="540" r="178.5" fill="#FF505F"/>`)) },
+  s03: { name: 'sample: 03', w: 1080, h: 1080, href: svgURI(SV(
+    `<circle cx="540" cy="540" r="540" fill="url(#p)"/><defs><radialGradient id="p" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(540 540) rotate(90) scale(540)"><stop offset="0.811219" stop-color="#00D8DB" stop-opacity="0"/><stop offset="1" stop-color="#00D8DB"/></radialGradient></defs>`)) },
+  s04: { name: 'sample: 04', w: 1080, h: 1080, href: svgURI(SV(
+    `<circle cx="540" cy="540" r="540" fill="url(#p)"/><defs><radialGradient id="p" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(540 540) rotate(-180) scale(540)"><stop offset="0.418269" stop-color="#FF505F"/><stop offset="0.639423" stop-color="#00B79C"/><stop offset="0.822115" stop-color="#00D8DB"/><stop offset="1" stop-color="#001E4C"/></radialGradient></defs>`)) },
+  s05: { name: 'sample: 05', w: 1080, h: 1080, href: svgURI(SV(
+    `<circle cx="540" cy="540" r="540" fill="url(#p0)"/><circle cx="810" cy="270" r="270" fill="url(#p1)"/><defs><radialGradient id="p0" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(540 540) rotate(90) scale(540)"><stop offset="0.811219" stop-color="#2C32B2" stop-opacity="0"/><stop offset="1" stop-color="#2C32B2"/></radialGradient><radialGradient id="p1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(810 270) rotate(90) scale(270)"><stop offset="0.658654" stop-color="#00D8DB" stop-opacity="0"/><stop offset="1" stop-color="#00D8DB"/></radialGradient></defs>`)) },
+};
+
+const FONTS = {
+  archivoX: { label: 'Archivo Expanded', family: "'Archivo', 'Helvetica Neue', Arial, sans-serif", stretch: '125%' },
+  archivo:  { label: 'Archivo', family: "'Archivo', 'Helvetica Neue', Arial, sans-serif", stretch: '100%' },
+  inter:    { label: 'Inter', family: "'Inter', 'Helvetica Neue', Arial, sans-serif", stretch: '100%' },
+  syne:     { label: 'Syne', family: "'Syne', 'Helvetica Neue', Arial, sans-serif", stretch: '100%' },
+  serif:    { label: 'Instrument Serif', family: "'Instrument Serif', Georgia, serif", stretch: '100%' },
+  mono:     { label: 'IBM Plex Mono', family: "'IBM Plex Mono', Menlo, monospace", stretch: '100%' },
+};
+const FONT_IMPORT = "https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Inter:wght@300..700&family=Syne:wght@400..800&family=Instrument+Serif&family=IBM+Plex+Mono:wght@400;500&display=swap";
+
+const ASPECTS = { '16:9': [1920,1080], '2:1': [2000,1000], '4:3': [1600,1200], '1:1': [1500,1500], '4:5': [1200,1500], '3:4': [1500,2000], '9:16': [1080,1920] };
+
+// ---------- presets ----------
+const BASE = {
+  aspect: '16:9', bg: '#c8c8cc',
+  fit: 'contain', srcScale: 0.45, srcX: 0.5, srcY: 0.5,
+  cols: 7, rows: 3, ratioX: 1.3, ratioY: 1.3, focusX: 0.5, focusY: 0.5, gap: 6, margin: 0, guides: false,
+  follow: 1, fitCell: 0, shiftX: 0, shiftY: 0, zoomC: 1, zoomE: 1, blurC: 0, blurE: 0, grain: 0,
+  tOn: true, tVal: 'CYBERSECURITY\nEVOLVED', tFont: 'archivoX', tWeight: 600, tSize: 44, tColor: '#ffffff',
+  tX: 0.5, tY: 0.5, tAlign: 'middle', tRot: 0, tTrack: 0.08, tLh: 1.15, tSlice: true,
+  aOn: false, aDur: 6, aShift: 0.03, aZoom: 0.08, aSpread: 0.6,
+};
+const PRESETS = {
+  '01': { sample: 's01', s: {"aspect":"4:3","bg":"#2433a0","fit":"contain","srcScale":0.85,"srcX":0.48,"srcY":0.527,"cols":5,"rows":1,"ratioX":1.75,"ratioY":1.3,"focusX":0,"focusY":0.5,"gap":0,"margin":0,"guides":false,"follow":0.4,"fitCell":0.9,"shiftX":0.2,"shiftY":0,"zoomC":1,"zoomE":1.4,"blurC":55,"blurE":40,"grain":0.2,"tOn":false,"tVal":"CYBERSECURITY\nEVOLVED","tFont":"archivoX","tWeight":600,"tSize":44,"tColor":"#ffffff","tX":0.5,"tY":0.5,"tAlign":"middle","tRot":0,"tTrack":0.08,"tLh":1.15,"tSlice":true,"aOn":false,"aDur":6,"aShift":0.03,"aZoom":0.08,"aSpread":0.6} },
+  '02': { sample: 's02', s: { ...BASE, aspect: '4:3', bg: '#2433a0', cols: 8, rows: 8, ratioX: 1.545, ratioY: 2.35, focusX: 0, focusY: 0.51,
+      gap: 0, margin: 0, srcScale: 1.25, srcX: 0.143, srcY: 0.489, follow: 0.08, fitCell: 0.155, shiftX: 0.218, shiftY: -0.224,
+      zoomC: 1.2, zoomE: 0.31, blurC: 110, blurE: 60, grain: 0, tOn: false } },
+  '03': { sample: 's03', s: {"aspect":"4:3","bg":"#2433a0","fit":"contain","srcScale":1.08,"srcX":0.095,"srcY":0.31,"cols":5,"rows":19,"ratioX":1.41,"ratioY":2.67,"focusX":0,"focusY":0,"gap":0,"margin":0,"guides":false,"follow":0,"fitCell":0.29,"shiftX":0.205,"shiftY":0.565,"zoomC":0.7,"zoomE":0.37,"blurC":14.5,"blurE":14,"grain":0.12,"tOn":false,"tVal":"CYBERSECURITY\nEVOLVED","tFont":"archivoX","tWeight":600,"tSize":44,"tColor":"#ffffff","tX":0.5,"tY":0.5,"tAlign":"middle","tRot":0,"tTrack":0.08,"tLh":1.15,"tSlice":true,"aOn":false,"aDur":6,"aShift":0.03,"aZoom":0.08,"aSpread":0.6} },
+  '04': { sample: 's04', s: {"aspect":"4:3","bg":"#2433a0","fit":"contain","srcScale":1.64,"srcX":0.5,"srcY":1.08,"cols":9,"rows":3,"ratioX":2.53,"ratioY":3,"focusX":0.5,"focusY":1,"gap":0,"margin":0,"guides":false,"follow":0,"fitCell":0.29,"shiftX":0.145,"shiftY":0.09,"zoomC":0.7,"zoomE":0.41,"blurC":45.5,"blurE":47,"grain":0.2,"tOn":false,"tVal":"CYBERSECURITY\nEVOLVED","tFont":"archivoX","tWeight":600,"tSize":44,"tColor":"#ffffff","tX":0.5,"tY":0.5,"tAlign":"middle","tRot":0,"tTrack":0.08,"tLh":1.15,"tSlice":true,"aOn":false,"aDur":6,"aShift":0.03,"aZoom":0.08,"aSpread":0.6} },
+  '05': { sample: 's05', s: {"aspect":"4:3","bg":"#000071","fit":"contain","srcScale":1.28,"srcX":0.16,"srcY":0.575,"cols":24,"rows":1,"ratioX":1.41,"ratioY":1.02,"focusX":0,"focusY":0,"gap":0,"margin":0,"guides":false,"follow":0,"fitCell":0.62,"shiftX":0.65,"shiftY":-1,"zoomC":0.83,"zoomE":0.83,"blurC":0,"blurE":50,"grain":0.2,"tOn":false,"tVal":"CYBERSECURITY\nEVOLVED","tFont":"archivoX","tWeight":600,"tSize":44,"tColor":"#ffffff","tX":0.5,"tY":0.5,"tAlign":"middle","tRot":0,"tTrack":0.08,"tLh":1.15,"tSlice":true,"aOn":false,"aDur":6,"aShift":0.03,"aZoom":0.08,"aSpread":0.6} },
+};
+
+let S = { ...PRESETS['01'].s };
+let SRC = { ...SAMPLES.s01 };
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const r2 = n => Math.round(n * 100) / 100;
+const lerp = (a, b, t) => a + (b - a) * t;
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const dims = () => ASPECTS[S.aspect] || ASPECTS['16:9'];
+
+function track(n, total, ratio, focus, gap, margin) {
+  const f = focus * (n - 1);
+  const w = Array.from({ length: n }, (_, i) => Math.pow(ratio, -Math.abs(i - f)));
+  const sum = w.reduce((a, b) => a + b, 0);
+  const avail = Math.max(1, total - 2 * margin - gap * (n - 1));
+  const span = Math.max(f, n - 1 - f) || 1;
+  // Edges are rounded to whole pixels so neighbouring cells meet exactly.
+  let acc = 0;
+  return w.map((wi, i) => {
+    const a = Math.round(margin + acc + gap * i); acc += wi / sum * avail;
+    const b = Math.round(margin + acc + gap * i);
+    return { p: a, s: b - a, d: n > 1 ? (i - f) / span : 0 };
+  });
+}
+
+function srcRect(W, H) {
+  const ar = SRC.w / SRC.h, car = W / H;
+  let bw, bh;
+  const widthLimited = S.fit === 'contain' ? ar > car : ar < car;
+  if (widthLimited) { bw = W; bh = W / ar; } else { bh = H; bw = H * ar; }
+  bw *= S.srcScale; bh *= S.srcScale;
+  const cx = S.srcX * W, cy = S.srcY * H;
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh, cx, cy };
+}
+
+// Transform of one cell's content at animation phase t (0..1)
+function cellXf(c, t, W, H, sr) {
+  let s = lerp(S.zoomC, S.zoomE, c.dist) * lerp(1, c.rel, S.fitCell);
+  let Dx = S.shiftX * W * c.dx, Dy = S.shiftY * H * c.dy;
+  if (S.aOn) {
+    const ph = Math.sin(2 * Math.PI * (t - S.aSpread * c.dist));
+    Dx += S.aShift * W * (c.dx || (c.dy ? 0 : 1)) * ph;
+    Dy += S.aShift * H * c.dy * ph;
+    s *= 1 + S.aZoom * ph;
+  }
+  const ax = lerp(c.cx, sr.cx, S.follow), ay = lerp(c.cy, sr.cy, S.follow);
+  return { tx: c.cx + Dx, ty: c.cy + Dy, s, ax, ay };
+}
+
+function textMarkup(W) {
+  if (!S.tOn || !S.tVal.trim()) return '';
+  const [Wd, Hd] = dims();
+  const f = FONTS[S.tFont] || FONTS.inter;
+  const lines = S.tVal.split('\n');
+  const x = S.tX * Wd, y = S.tY * Hd, lh = S.tSize * S.tLh;
+  const spans = lines.map((l, k) => `<tspan x="${r2(x)}" y="${r2(y + (k - (lines.length - 1) / 2) * lh)}">${esc(l) || ' '}</tspan>`).join('');
+  return `<text font-family="${esc(f.family)}" font-size="${S.tSize}" font-weight="${S.tWeight}" letter-spacing="${r2(S.tTrack * S.tSize)}" fill="${S.tColor}" text-anchor="${S.tAlign}" dominant-baseline="central" style="font-stretch:${f.stretch}"${S.tRot ? ` transform="rotate(${S.tRot} ${r2(x)} ${r2(y)})"` : ''}>${spans}</text>`;
+}
+
+// ---------- the generator: preview and export share it ----------
+function build(forExport, opts = {}) {
+  const [W, H] = dims();
+  const sr = srcRect(W, H);
+  const cols = track(S.cols, W, S.ratioX, S.focusX, S.gap, S.margin);
+  const rows = track(S.rows, H, S.ratioY, S.focusY, S.gap, S.margin);
+  const cells = [];
+  rows.forEach((rw, j) => cols.forEach((cl, i) => {
+    cells.push({ i, j, x: cl.p, y: rw.p, w: cl.s, h: rw.s, cx: cl.p + cl.s / 2, cy: rw.p + rw.s / 2,
+      dx: cl.d, dy: rw.d, dist: Math.min(1, Math.hypot(cl.d, rw.d)) });
+  }));
+  const big = cells.reduce((m, c) => Math.max(m, c.w * c.h), 1);
+  cells.forEach(c => { c.rel = Math.sqrt(c.w * c.h / big); });
+
+  // PNG export draws unsliced text itself (the SVG-as-image renderer can't load web fonts).
+  const text = opts.noText && !S.tSlice ? '' : textMarkup(W);
+  const defs = [];
+  defs.push(`<g id="src"><image href="${SRC.href}" x="${r2(sr.x)}" y="${r2(sr.y)}" width="${r2(sr.w)}" height="${r2(sr.h)}" preserveAspectRatio="none"/>${S.tSlice ? text : ''}</g>`);
+  const blurs = new Set();
+  const N = 30, dur = S.aDur;
+  const body = cells.map((c, k) => {
+    // Seam fix: when two cells meet, each one's soft clip edge lets some background through, which shows
+    // as a dark hairline at any zoom. So touching cells tuck 3px under their right/bottom neighbour, and
+    // every cell paints the background colour first (see below), so the neighbour fully hides the tuck.
+    const bleed = S.gap < 1 ? 3 : 0;
+    const bw = c.i < S.cols - 1 ? bleed : 0, bh = c.j < S.rows - 1 ? bleed : 0;
+    defs.push(`<clipPath id="k${k}"><rect x="${c.x}" y="${c.y}" width="${c.w + bw}" height="${c.h + bh}"/></clipPath>`);
+    c.under = bleed ? `<rect x="${c.x}" y="${c.y}" width="${c.w + bw}" height="${c.h + bh}" fill="${S.bg}"/>` : '';
+    const b = Math.round(lerp(S.blurC, S.blurE, c.dist) * 2) / 2;
+    if (b > 0) blurs.add(b);
+    const x0 = cellXf(c, 0, W, H, sr);
+    let animT = '', animS = '';
+    if (S.aOn) {
+      const tv = [], sv = [];
+      for (let n = 0; n <= N; n++) { const x = cellXf(c, n / N, W, H, sr); tv.push(`${r2(x.tx)} ${r2(x.ty)}`); sv.push(+x.s.toFixed(4)); }
+      animT = `<animateTransform attributeName="transform" type="translate" values="${tv.join(';')}" dur="${dur}s" repeatCount="indefinite"/>`;
+      animS = `<animateTransform attributeName="transform" type="scale" values="${sv.join(';')}" dur="${dur}s" repeatCount="indefinite"/>`;
+    }
+    // opacity .999 makes the renderer flatten the cell before clipping it, so its edge is cut once (not
+    // once per layer inside it), which is what keeps the seam from showing through.
+    return `<g clip-path="url(#k${k})"${bleed ? ' opacity="0.999"' : ''}>${c.under}<g transform="translate(${r2(x0.tx)} ${r2(x0.ty)})"${b > 0 ? ` filter="url(#b${String(b).replace('.', '_')})"` : ''}>${animT}<g transform="scale(${+x0.s.toFixed(4)})">${animS}<use href="#src" transform="translate(${r2(-x0.ax)} ${r2(-x0.ay)})"/></g></g></g>`;
+  }).join('\n');
+  blurs.forEach(b => defs.push(`<filter id="b${String(b).replace('.', '_')}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="${b}"/></filter>`));
+
+  let grain = '';
+  if (S.grain > 0) {
+    defs.push(`<filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="${forExport ? 0.85 : 0.85}" numOctaves="2" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>`);
+    grain = `<rect width="${W}" height="${H}" filter="url(#grain)" opacity="${S.grain}" style="mix-blend-mode:overlay"/>`;
+  }
+  let guides = '';
+  if (!forExport && S.guides) guides = `<g fill="none" stroke="#ff2d6f" stroke-width="1" vector-effect="non-scaling-stroke">${cells.map(c => `<rect x="${r2(c.x)}" y="${r2(c.y)}" width="${r2(c.w)}" height="${r2(c.h)}" vector-effect="non-scaling-stroke"/>`).join('')}</g>`;
+
+  const fontCss = forExport && S.tOn ? `<style>@import url('${FONT_IMPORT.replace(/&/g, '&amp;')}');</style>` : '';
+  const size = forExport ? ` width="${W}" height="${H}"` : '';
+  return { cells, svg: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${W} ${H}"${size}>${fontCss}<defs>${defs.join('')}</defs><rect width="${W}" height="${H}" fill="${S.bg}"/>\n${body}\n${S.tSlice ? '' : text}${grain}${guides}</svg>` };
+}
+
+// ---------- render ----------
+let paused = false, pending = false;
+function render() {
+  if (pending) return; pending = true;
+  requestAnimationFrame(() => {
+    pending = false;
+    const old = $('stage').querySelector('svg');
+    let t = 0; try { if (old && old.getCurrentTime) t = old.getCurrentTime(); } catch (e) {}
+    const { svg, cells } = build(false);
+    $('stage').innerHTML = svg;
+    const el = $('stage').querySelector('svg');
+    const [W, H] = dims();
+    try { if (S.aOn) { el.setCurrentTime(t); if (paused) el.pauseAnimations(); } } catch (e) {}
+    $('dims').textContent = `${W} × ${H}px · ${SRC.name}`;
+    $('cellinfo').textContent = `${S.cols} × ${S.rows} = ${cells.length} cells`;
+    $('playBtn').hidden = !S.aOn;
+    $('playBtn').textContent = paused ? 'Play' : 'Pause';
+    $('exportBtn').textContent = S.aOn ? 'Export animated SVG' : 'Export SVG';
+  });
+}
+
+// ---------- control panel ----------
+const SECTIONS = [
+  ['Source', true, [
+    { html: `<label class="drop" id="dropLabel">Upload image or SVG, or drop it on the canvas<input type="file" id="file" accept="image/*,.svg"></label><div class="hint">Current: <span class="srcname" id="srcname"></span></div>` },
+    { html: `<div class="chips" id="samples"></div>` },
+    { k: 'fit', label: 'Fit', type: 'select', opts: { contain: 'Contain', cover: 'Cover' } },
+    { k: 'srcScale', label: 'Scale', min: 0.05, max: 3, step: 0.01 },
+    { k: 'srcX', label: 'Position X', min: -0.5, max: 1.5, step: 0.005 },
+    { k: 'srcY', label: 'Position Y', min: -0.5, max: 1.5, step: 0.005 },
+  ]],
+  ['Canvas', true, [
+    { k: 'aspect', label: 'Format', type: 'select', opts: Object.fromEntries(Object.entries(ASPECTS).map(([k, v]) => [k, `${k}  (${v[0]}×${v[1]})`])) },
+    { k: 'bg', label: 'Background', type: 'color' },
+  ]],
+  ['Grid', true, [
+    { k: 'cols', label: 'Columns', min: 1, max: 24, step: 1 },
+    { k: 'rows', label: 'Rows', min: 1, max: 24, step: 1 },
+    { k: 'ratioX', label: 'Col ratio', min: 0.5, max: 3, step: 0.01 },
+    { k: 'ratioY', label: 'Row ratio', min: 0.5, max: 3, step: 0.01 },
+    { html: `<div class="hint">Ratio 1 keeps cells equal. Above 1, each step away from the focal point shrinks by that factor (1.618 is golden). Below 1, cells grow away from it.</div>` },
+    { k: 'focusX', label: 'Focal X', min: 0, max: 1, step: 0.01 },
+    { k: 'focusY', label: 'Focal Y', min: 0, max: 1, step: 0.01 },
+    { k: 'gap', label: 'Gutter', min: 0, max: 80, step: 1 },
+    { k: 'margin', label: 'Outer margin', min: 0, max: 200, step: 1 },
+    { k: 'guides', label: 'Show cell outlines (preview only)', type: 'check' },
+  ]],
+  ['Cell effect', true, [
+    { k: 'follow', label: 'Re-center', min: 0, max: 1, step: 0.01 },
+    { html: `<div class="hint">0 slices the graphic in place. 1 centers a copy of it inside every cell.</div>` },
+    { k: 'shiftX', label: 'Shift X', min: -1, max: 1, step: 0.005 },
+    { k: 'shiftY', label: 'Shift Y', min: -1, max: 1, step: 0.005 },
+    { k: 'fitCell', label: 'Fit to cell', min: 0, max: 1, step: 0.01 },
+    { html: `<div class="hint">Fit to cell scales each copy by its cell's size, so smaller cells show a smaller graphic.</div>` },
+    { k: 'zoomC', label: 'Zoom focal', min: 0.1, max: 4, step: 0.01 },
+    { k: 'zoomE', label: 'Zoom edges', min: 0.1, max: 4, step: 0.01 },
+    { k: 'blurC', label: 'Blur focal', min: 0, max: 150, step: 0.5 },
+    { k: 'blurE', label: 'Blur edges', min: 0, max: 150, step: 0.5 },
+    { k: 'grain', label: 'Grain', min: 0, max: 1, step: 0.01 },
+  ]],
+  ['Text', false, [
+    { k: 'tOn', label: 'Show text', type: 'check' },
+    { k: 'tVal', label: 'Text', type: 'textarea' },
+    { k: 'tSlice', label: 'Slice text with the grid', type: 'check' },
+    { k: 'tFont', label: 'Font', type: 'select', opts: Object.fromEntries(Object.entries(FONTS).map(([k, v]) => [k, v.label])) },
+    { k: 'tWeight', label: 'Weight', type: 'select', opts: { 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'Semibold', 700: 'Bold', 800: 'Extra bold' } },
+    { k: 'tSize', label: 'Size', min: 8, max: 400, step: 1 },
+    { k: 'tColor', label: 'Color', type: 'color' },
+    { k: 'tX', label: 'Position X', min: 0, max: 1, step: 0.005 },
+    { k: 'tY', label: 'Position Y', min: 0, max: 1, step: 0.005 },
+    { k: 'tAlign', label: 'Align', type: 'select', opts: { start: 'Left', middle: 'Center', end: 'Right' } },
+    { k: 'tRot', label: 'Rotation', type: 'select', opts: { 0: '0°', 90: '90°', '-90': '−90°' } },
+    { k: 'tTrack', label: 'Tracking', min: -0.1, max: 0.6, step: 0.005 },
+    { k: 'tLh', label: 'Line height', min: 0.7, max: 2.5, step: 0.01 },
+  ]],
+  ['Animation', true, [
+    { k: 'aOn', label: 'Animate (exports as animated SVG)', type: 'check' },
+    { k: 'aDur', label: 'Loop (s)', min: 1, max: 30, step: 0.5 },
+    { k: 'aShift', label: 'Shift amount', min: 0, max: 0.3, step: 0.001 },
+    { k: 'aZoom', label: 'Zoom amount', min: 0, max: 1, step: 0.005 },
+    { k: 'aSpread', label: 'Wave delay', min: 0, max: 2, step: 0.01 },
+    { html: `<div class="hint">Wave delay offsets each cell's timing by its distance from the focal point, so motion ripples outward. Blur and grain stay static.</div>` },
+  ]],
+];
+
+const INT_KEYS = new Set(['cols', 'rows', 'tWeight', 'tRot']);
+function fmt(v) { return Math.abs(v) >= 10 ? (+v).toFixed(0) : (+v).toFixed(2); }
+
+function buildPanel() {
+  const panel = $('panel');
+  panel.innerHTML = SECTIONS.map(([title, open, items]) => `<details${open ? ' open' : ''}><summary>${title}</summary>${items.map(it => {
+    if (it.html) return it.html;
+    const id = 'c_' + it.k;
+    if (it.type === 'select') return `<div class="row wide"><label for="${id}">${it.label}</label><select id="${id}" data-k="${it.k}">${Object.entries(it.opts).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div>`;
+    if (it.type === 'color') return `<div class="row wide"><label for="${id}">${it.label}</label><input type="color" id="${id}" data-k="${it.k}"></div>`;
+    if (it.type === 'check') return `<label class="check"><input type="checkbox" id="${id}" data-k="${it.k}">${it.label}</label>`;
+    if (it.type === 'textarea') return `<div class="row wide"><label for="${id}">${it.label}</label><textarea id="${id}" data-k="${it.k}" rows="2"></textarea></div>`;
+    return `<div class="row"><label for="${id}">${it.label}</label><input type="range" id="${id}" data-k="${it.k}" min="${it.min}" max="${it.max}" step="${it.step}"><output id="o_${it.k}"></output></div>`;
+  }).join('')}</details>`).join('');
+
+  panel.addEventListener('input', e => {
+    const el = e.target, k = el.dataset.k; if (!k) return;
+    let v = el.type === 'checkbox' ? el.checked : el.value;
+    if (el.type === 'range') v = parseFloat(v);
+    if (INT_KEYS.has(k)) v = parseInt(v, 10);
+    S[k] = v;
+    const o = $('o_' + k); if (o) o.textContent = fmt(v);
+    render();
+  });
+  $('samples').innerHTML = Object.entries(SAMPLES).map(([k, v]) => `<button type="button" data-sample="${k}">${v.name.replace('sample: ', '')}</button>`).join('');
+  $('samples').addEventListener('click', e => { const b = e.target.closest('[data-sample]'); if (b) { SRC = { ...SAMPLES[b.dataset.sample] }; syncPanel(); render(); } });
+  $('file').addEventListener('change', e => { if (e.target.files[0]) loadFile(e.target.files[0]); e.target.value = ''; });
+}
+
+function syncPanel() {
+  for (const el of $('panel').querySelectorAll('[data-k]')) {
+    const v = S[el.dataset.k];
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+    const o = $('o_' + el.dataset.k); if (o) o.textContent = fmt(v);
+  }
+  $('srcname').textContent = SRC.name;
+}
+
+// ---------- source loading ----------
+function loadFile(file) {
+  if (!/^image\//.test(file.type) && !/\.svg$/i.test(file.name)) { toast('That file is not an image. Use PNG, JPG, WebP, GIF or SVG.'); return; }
+  const rd = new FileReader();
+  rd.onload = () => {
+    let href = rd.result;
+    if (/\.svg$/i.test(file.name) && !/^data:image\/svg\+xml/.test(href)) href = href.replace(/^data:[^;,]*/, 'data:image/svg+xml');
+    const img = new Image();
+    img.onload = () => {
+      let w = img.naturalWidth, h = img.naturalHeight;
+      if (!w || !h) { w = 1000; h = 1000; }
+      SRC = { name: file.name, w, h, href };
+      syncPanel(); render(); toast(`Loaded ${file.name}`);
+    };
+    img.onerror = () => toast(`Could not read ${file.name}. Try exporting it again as PNG or SVG.`);
+    img.src = href;
+  };
+  rd.readAsDataURL(file);
+}
+const main = $('main');
+main.addEventListener('dragover', e => { e.preventDefault(); main.classList.add('dragging'); });
+main.addEventListener('dragleave', e => { if (e.target === main) main.classList.remove('dragging'); });
+main.addEventListener('drop', e => { e.preventDefault(); main.classList.remove('dragging'); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+
+// ---------- presets ----------
+$('presets').insertAdjacentHTML('beforeend', Object.keys(PRESETS).map(n => `<button type="button" data-preset="${esc(n)}">${n}</button>`).join(''));
+$('presets').addEventListener('click', e => {
+  const b = e.target.closest('[data-preset]'); if (!b) return;
+  const p = PRESETS[b.dataset.preset];
+  const keepUpload = !SRC.name.startsWith('sample:');
+  S = { ...p.s };
+  if (!keepUpload) SRC = { ...SAMPLES[p.sample] };
+  syncPanel(); render();
+});
+
+// ---------- export ----------
+let toastT;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+let downloads = null;
+if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { downloads = d; }).catch(() => {});
+async function saveFile(filename, data, type) {
+  if (downloads) {
+    try { await downloads.save({ filename, data }); toast(`Saved ${filename}`); }
+    catch (err) { if (err && err.code === 'declined') return; toast('Saving is not available here. Use Copy SVG instead.'); }
+    return;
+  }
+  try {
+    const blob = data instanceof Blob ? data : new Blob([data], { type });
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+    toast(`Exported ${filename}`);
+  } catch (e) { toast('Saving is not available here. Use Copy SVG instead.'); }
+}
+$('exportBtn').addEventListener('click', () => {
+  const data = '<?xml version="1.0" encoding="UTF-8"?>\n' + build(true).svg;
+  saveFile(`grid-slice-${S.cols}x${S.rows}${S.aOn ? '-animated' : ''}.svg`, data, 'image/svg+xml');
+});
+
+// Draws the text overlay with the page's loaded fonts, matching textMarkup().
+async function drawText(g) {
+  if (!S.tOn || !S.tVal.trim() || S.tSlice) return;
+  const [W, H] = dims(), f = FONTS[S.tFont] || FONTS.inter;
+  const fam = f.family, font = `${S.tWeight} ${S.tSize}px ${fam}`;
+  try { await document.fonts.load(font, S.tVal); } catch (e) {}
+  const lines = S.tVal.split('\n'), x = S.tX * W, y = S.tY * H, lh = S.tSize * S.tLh;
+  g.save();
+  g.font = font;
+  if ('fontStretch' in g) g.fontStretch = f.stretch === '125%' ? 'expanded' : 'normal';
+  if ('letterSpacing' in g) g.letterSpacing = `${S.tTrack * S.tSize}px`;
+  g.fillStyle = S.tColor;
+  g.textAlign = { start: 'left', middle: 'center', end: 'right' }[S.tAlign] || 'center';
+  g.textBaseline = 'middle';
+  g.translate(x, y); if (S.tRot) g.rotate(S.tRot * Math.PI / 180);
+  lines.forEach((l, k) => g.fillText(l, 0, (k - (lines.length - 1) / 2) * lh));
+  g.restore();
+}
+async function renderPNG(scale) {
+  const [W, H] = dims();
+  const svg = build(true, { noText: true }).svg;
+  const img = new Image();
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  await img.decode();
+  const c = document.createElement('canvas'); c.width = W * scale; c.height = H * scale;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0, c.width, c.height);
+  g.scale(scale, scale);
+  await drawText(g);
+  return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('empty')), 'image/png'));
+}
+window.__gridSlicerPNG = renderPNG;
+$('pngBtn').addEventListener('click', async () => {
+  const scale = +$('pngScale').value, [W, H] = dims();
+  $('pngBtn').disabled = true; $('pngBtn').textContent = 'Rendering…';
+  try {
+    const blob = await renderPNG(scale);
+    await saveFile(`grid-slice-${S.cols}x${S.rows}-${W * scale}x${H * scale}.png`, blob, 'image/png');
+  } catch (e) { toast('The PNG could not be rendered. Try a smaller size.'); }
+  finally { $('pngBtn').disabled = false; $('pngBtn').textContent = 'Export PNG'; }
+});
+$('copyBtn').addEventListener('click', () => {
+  const data = build(true).svg;
+  navigator.clipboard.writeText(data).then(() => toast('SVG code copied'), () => toast('Clipboard is blocked here. Use Export SVG instead.'));
+});
+$('settingsBtn').addEventListener('click', () => {
+  const src = SRC.name.startsWith('sample:') ? SRC.name.replace('sample: ', '') : `uploaded file "${SRC.name}"`;
+  const data = JSON.stringify({ source: src, settings: S });
+  navigator.clipboard.writeText(data).then(() => toast('Settings copied. Paste them in the chat to save a preset.'),
+    () => toast('Clipboard is blocked here.'));
+});
+$('playBtn').addEventListener('click', () => {
+  const el = $('stage').querySelector('svg'); paused = !paused;
+  try { paused ? el.pauseAnimations() : el.unpauseAnimations(); } catch (e) {}
+  $('playBtn').textContent = paused ? 'Play' : 'Pause';
+});
+
+window.__gridSlicerExport = () => build(true).svg;
+window.__gridSlicerSet = o => { Object.assign(S, o); syncPanel(); render(); };
+buildPanel(); syncPanel(); render();
+})();
+</script>
+</body>
+</html>
