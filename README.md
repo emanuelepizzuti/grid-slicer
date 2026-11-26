@@ -30,3 +30,7 @@ A browser tool for building sliced-grid graphics: drop in an image or SVG, cut i
 ## Running locally
 
 It's a single HTML file with no build step: open `index.html` in a browser, or serve the folder with any static server.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
